@@ -1,0 +1,692 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>The Event Loop — The Wheel That Never Stops (Node.js, Part 3)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700;12..96,800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --paper:#F2F5F1;--paper-2:#FFFFFF;--ink:#0E1A13;--ink-2:#13241B;
+    --green:#2C7A40;--green-bright:#46BE63;--green-soft:#E5F1E8;
+    --js:#F0DB4F;--js-deep:#B79A00;--amber:#E0962A;--red:#D94B4B;
+    --muted:#5C6E63;--muted-light:#9DB0A2;--line:#D6E0D7;--line-dark:rgba(255,255,255,0.12);
+    --maxw:1080px;
+    --font-display:'Bricolage Grotesque',system-ui,sans-serif;
+    --font-body:'Inter',system-ui,sans-serif;
+    --font-mono:'JetBrains Mono',ui-monospace,monospace;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html{scroll-behavior:smooth}
+  body{font-family:var(--font-body);background:var(--paper);color:var(--ink);line-height:1.6;-webkit-font-smoothing:antialiased;overflow-x:hidden}
+  ::selection{background:var(--js);color:#222}
+
+  .progress-wrap{position:fixed;top:0;left:0;right:0;height:4px;z-index:100;background:rgba(14,26,19,0.08)}
+  .progress-bar{height:100%;width:0%;background:linear-gradient(90deg,var(--js),var(--green-bright));transition:width .08s linear}
+  .chapter-tag{position:fixed;top:16px;left:50%;transform:translateX(-50%);z-index:99;font-family:var(--font-mono);font-size:.68rem;letter-spacing:.18em;text-transform:uppercase;color:var(--muted);background:rgba(255,255,255,.82);backdrop-filter:blur(8px);padding:7px 16px;border-radius:999px;border:1px solid var(--line);opacity:0;transition:opacity .4s ease;pointer-events:none;white-space:nowrap}
+  .chapter-tag.show{opacity:1}
+
+  section{position:relative}
+  .wrap{max-width:var(--maxw);margin:0 auto;padding:0 28px}
+  .eyebrow{font-family:var(--font-mono);font-size:.72rem;letter-spacing:.22em;text-transform:uppercase;color:var(--green);font-weight:500;display:inline-flex;align-items:center;gap:10px}
+  .eyebrow::before{content:"";width:26px;height:1px;background:var(--green);display:inline-block}
+  .eyebrow.on-dark{color:var(--js)}
+  .eyebrow.on-dark::before{background:var(--js)}
+  h1,h2,h3{font-family:var(--font-display);line-height:1.04;letter-spacing:-.015em;font-weight:700}
+  .reveal{opacity:0;transform:translateY(28px);transition:opacity .8s cubic-bezier(.2,.6,.2,1),transform .8s cubic-bezier(.2,.6,.2,1)}
+  .reveal.in{opacity:1;transform:none}
+  .reveal.d1{transition-delay:.08s}.reveal.d2{transition-delay:.16s}.reveal.d3{transition-delay:.24s}.reveal.d4{transition-delay:.32s}
+
+  /* hero */
+  .hero{background:var(--ink);color:#EAF2EC;min-height:100svh;display:flex;align-items:center;position:relative;overflow:hidden}
+  .hero::before{content:"";position:absolute;inset:0;background-image:radial-gradient(rgba(255,255,255,.05) 1px,transparent 1px);background-size:30px 30px;opacity:.6}
+  .hero::after{content:"";position:absolute;width:640px;height:640px;border-radius:50%;right:-220px;top:-180px;background:radial-gradient(circle,rgba(70,190,99,.2),transparent 65%);filter:blur(8px)}
+  .hero .wrap{position:relative;z-index:2;width:100%;display:grid;grid-template-columns:1.1fr .9fr;gap:48px;align-items:center;padding-top:96px;padding-bottom:60px}
+  .breadcrumb{display:flex;gap:9px;align-items:center;font-family:var(--font-mono);font-size:.66rem;letter-spacing:.1em;text-transform:uppercase;color:var(--muted-light);margin-bottom:26px;flex-wrap:wrap}
+  .breadcrumb a{color:var(--muted-light);text-decoration:none;border-bottom:1px solid rgba(255,255,255,.25);padding-bottom:1px}
+  .breadcrumb a:hover{color:var(--js)}
+  .breadcrumb .cur{color:var(--js)}
+  .hero h1{font-size:clamp(2.5rem,5.6vw,4.4rem);font-weight:800;color:#fff}
+  .hero h1 .y{color:var(--js)}
+  .hero h1 .g{color:var(--green-bright)}
+  .hero-sub{margin-top:24px;font-size:clamp(1.02rem,1.6vw,1.2rem);color:#B9C9BE;max-width:40ch}
+  .hero-meta{margin-top:32px;display:flex;gap:26px;flex-wrap:wrap}
+  .hmeta{font-family:var(--font-mono);font-size:.74rem;color:var(--muted-light);letter-spacing:.04em}
+  .hmeta b{display:block;font-size:1.4rem;color:#fff;font-family:var(--font-display);font-weight:700;letter-spacing:-.02em;margin-bottom:2px}
+  .hmeta b .accent{color:var(--js)}
+  .scroll-cue{position:absolute;bottom:26px;left:50%;transform:translateX(-50%);z-index:3;font-family:var(--font-mono);font-size:.66rem;letter-spacing:.2em;text-transform:uppercase;color:var(--muted-light);display:flex;flex-direction:column;align-items:center;gap:10px}
+  .scroll-cue .dot{width:24px;height:38px;border:1.5px solid rgba(255,255,255,.3);border-radius:14px;position:relative}
+  .scroll-cue .dot::after{content:"";position:absolute;top:7px;left:50%;transform:translateX(-50%);width:4px;height:8px;border-radius:3px;background:var(--js);animation:scrolly 1.6s infinite}
+  @keyframes scrolly{0%{opacity:0;transform:translate(-50%,0)}30%{opacity:1}100%{opacity:0;transform:translate(-50%,14px)}}
+
+  .hero-illo{width:100%;max-width:360px;margin:0 auto;display:block}
+  .loop-ring{transform-origin:160px 160px;animation:spin 20s linear infinite}
+  @keyframes spin{to{transform:rotate(360deg)}}
+
+  /* chapters */
+  .chapter{padding:108px 0}
+  .chapter--dark{background:var(--ink);color:#E6F0E9}
+  .chapter--dark .lead,.chapter--dark p{color:#B9C9BE}
+  .chapter--tint{background:var(--green-soft)}
+  .chap-num{font-family:var(--font-mono);font-size:.78rem;color:var(--muted);letter-spacing:.1em}
+  .chapter--dark .chap-num{color:var(--muted-light)}
+  .chapter h2{font-size:clamp(1.9rem,4.4vw,3.1rem);margin:14px 0 0;max-width:19ch}
+  .chapter--dark h2{color:#fff}
+  .lead{font-size:clamp(1.05rem,1.7vw,1.28rem);color:var(--muted);max-width:62ch;margin-top:22px}
+  .body-copy{font-size:1.04rem;color:var(--muted);max-width:62ch;margin-top:18px}
+  .chapter--dark .body-copy{color:#B9C9BE}
+  .hl{color:var(--green);font-weight:600}
+  .chapter--dark .hl{color:var(--green-bright)}
+  .hl-y{color:var(--js-deep);font-weight:600}
+  .chapter--dark .hl-y{color:var(--js)}
+  .hl-r{color:var(--red);font-weight:600}
+
+  .code{font-family:var(--font-mono);background:var(--ink);color:#CFDAD2;border-radius:14px;padding:18px 22px;font-size:.83rem;line-height:1.75;overflow-x:auto;border:1px solid rgba(255,255,255,.1);margin-top:24px}
+  .chapter--dark .code{background:#0A130D;border-color:rgba(255,255,255,.08)}
+  .code .c{color:#6E8378}.code .k{color:var(--green-bright)}.code .s{color:var(--js)}.code .f{color:#fff;font-weight:500}.code .n{color:var(--amber)}
+  .code-cap{font-family:var(--font-mono);font-size:.66rem;letter-spacing:.08em;text-transform:uppercase;color:var(--muted-light);margin-bottom:10px;display:block}
+
+  /* Ch12 — coordinator */
+  .nightmare{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:46px}
+  .nm-card{background:var(--paper-2);border:1px solid var(--line);border-radius:16px;padding:22px;text-align:center}
+  .nm-card .ic{width:46px;height:46px;border-radius:12px;background:var(--green-soft);color:var(--green);display:flex;align-items:center;justify-content:center;margin:0 auto 12px}
+  .nm-card h4{font-family:var(--font-display);font-size:1rem;color:var(--ink);margin-bottom:5px}
+  .nm-card p{font-size:.86rem;color:var(--muted)}
+  .nm-q{margin-top:22px;display:flex;justify-content:center}
+  .nm-q span{font-family:var(--font-mono);font-size:.8rem;color:var(--muted-light)}
+  .cop{margin-top:30px;background:var(--ink);border-radius:20px;padding:36px 40px;color:#fff;display:grid;grid-template-columns:auto 1fr;gap:26px;align-items:center}
+  .cop .ic{width:78px;height:78px;border-radius:18px;background:rgba(70,190,99,.16);color:var(--green-bright);display:flex;align-items:center;justify-content:center;flex-shrink:0}
+  .cop h3{font-size:1.6rem;color:#fff}
+  .cop p{color:#C6D4CB;margin-top:8px;font-size:1rem;max-width:52ch}
+  .cop .em{color:var(--green-bright);font-weight:600}
+
+  /* Ch13 — what it is */
+  .define-grid{display:grid;grid-template-columns:1fr 1fr;gap:26px;margin-top:44px;align-items:center}
+  .qa{display:flex;flex-direction:column;gap:14px}
+  .qa-row{display:flex;gap:14px;align-items:flex-start;background:var(--paper-2);border:1px solid var(--line);border-radius:14px;padding:18px 20px}
+  .qa-row .badge{font-family:var(--font-mono);font-size:.66rem;font-weight:700;letter-spacing:.06em;padding:5px 9px;border-radius:7px;flex-shrink:0;text-transform:uppercase}
+  .qa-row.yes .badge{background:var(--green-soft);color:var(--green)}
+  .qa-row.no .badge{background:rgba(157,176,162,.2);color:var(--muted)}
+  .qa-row p{font-size:.95rem;color:var(--muted)}
+  .qa-row p b{color:var(--ink)}
+
+  /* Ch14 — wheel (signature) */
+  .loop-stage{margin-top:46px;background:var(--ink);border-radius:24px;padding:36px 34px;color:#fff;position:relative;overflow:hidden}
+  .loop-stage::before{content:"";position:absolute;inset:0;background-image:radial-gradient(rgba(255,255,255,.05) 1px,transparent 1px);background-size:26px 26px;opacity:.5}
+  .loop-stage>*{position:relative;z-index:2}
+  .loop-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:18px;margin-bottom:26px}
+  .loop-head h3{font-size:1.4rem;color:#fff}
+  .loop-controls{display:flex;gap:10px}
+  .ctl{font-family:var(--font-mono);font-size:.76rem;font-weight:600;border:1px solid var(--line-dark);border-radius:10px;padding:11px 16px;cursor:pointer;display:inline-flex;align-items:center;gap:8px;transition:.25s;background:rgba(255,255,255,.06);color:#E6F0E9}
+  .ctl:hover{background:rgba(255,255,255,.12)}
+  .ctl.primary{background:var(--green-bright);color:#0E1A13;border-color:transparent}
+  .ctl.primary:hover{background:#3fae59}
+  .loop-grid{display:grid;grid-template-columns:auto 1fr;gap:36px;align-items:center}
+  .wheel-wrap{width:300px;flex-shrink:0;justify-self:center}
+  #loopWheel{width:300px;height:300px;display:block}
+  .seg{cursor:pointer;transition:opacity .35s,transform .35s;transform-origin:150px 150px}
+  .seg.dim{opacity:.32}
+  .seg.activeSeg{opacity:1}
+  .seg-num{font-family:var(--font-display);font-weight:800;fill:#0E1A13;font-size:20px}
+  .hub-name{font-family:var(--font-display);font-weight:700;fill:#fff;font-size:15px}
+  .hub-sub{font-family:var(--font-mono);fill:#9DB0A2;font-size:8px;letter-spacing:1.5px}
+  .legend{display:flex;flex-direction:column;gap:9px;margin-bottom:18px}
+  .leg-item{display:flex;align-items:center;gap:12px;padding:10px 13px;border-radius:11px;border:1px solid var(--line-dark);background:rgba(255,255,255,.03);cursor:pointer;transition:.25s}
+  .leg-item:hover{background:rgba(255,255,255,.07)}
+  .leg-item.on{border-color:rgba(255,255,255,.4);background:rgba(255,255,255,.09)}
+  .leg-item .ld{width:11px;height:11px;border-radius:50%;flex-shrink:0}
+  .leg-item .ln{font-family:var(--font-mono);font-size:.6rem;color:var(--muted-light);width:14px}
+  .leg-item .lt{font-size:.92rem;font-weight:600;color:#fff}
+  .detail{background:rgba(255,255,255,.04);border:1px solid var(--line-dark);border-radius:14px;padding:20px 22px}
+  .detail .dh{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+  .detail .dd{width:13px;height:13px;border-radius:50%}
+  .detail .dn{font-family:var(--font-display);font-size:1.2rem;color:#fff}
+  .detail .handles{font-size:.95rem;color:#E6F0E9}
+  .detail .note{font-size:.86rem;color:#9DB0A2;margin-top:10px;border-top:1px solid var(--line-dark);padding-top:10px}
+  .order-note{margin-top:22px;text-align:center;font-family:var(--font-mono);font-size:.74rem;color:var(--muted-light)}
+  .order-note b{color:var(--green-bright)}
+
+  /* Ch15 — micro vs macro */
+  .vip{margin-top:46px;background:var(--paper-2);border:1px solid var(--line);border-radius:22px;padding:32px}
+  .queues{display:grid;grid-template-columns:1fr;gap:18px}
+  .qbox{border:1px solid var(--line);border-radius:14px;padding:18px 20px;background:var(--paper)}
+  .qbox.vipq{border-color:#E7CF6A;background:#FFFBEC}
+  .qbox h4{font-family:var(--font-mono);font-size:.7rem;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin-bottom:13px;display:flex;align-items:center;gap:8px}
+  .qbox.vipq h4{color:var(--js-deep)}
+  .qrow{display:flex;gap:10px;flex-wrap:wrap}
+  .task{font-family:var(--font-mono);font-size:.8rem;font-weight:600;padding:10px 14px;border-radius:10px;border:1.5px solid var(--line);background:#fff;color:var(--muted);transition:.3s;display:flex;align-items:center;gap:8px}
+  .task.macro{border-color:#CFE0D4}
+  .task.micro{border-color:#E7CF6A;color:var(--js-deep);background:#FFF7DA}
+  .task.active{transform:translateY(-3px);box-shadow:0 8px 20px rgba(44,122,64,.16)}
+  .task.macro.active{border-color:var(--green);background:var(--green-soft);color:var(--green)}
+  .task.micro.active{border-color:var(--amber);background:#FFEFCB;color:var(--amber)}
+  .task.done{opacity:.4}
+  .vip-controls{display:flex;gap:12px;margin-top:22px;flex-wrap:wrap;align-items:center}
+  .btn{font-family:var(--font-mono);font-size:.78rem;font-weight:600;border:none;border-radius:10px;padding:13px 20px;cursor:pointer;display:inline-flex;align-items:center;gap:9px;transition:.25s}
+  .btn-run{background:var(--green);color:#fff}.btn-run:hover:not(:disabled){background:#256a36}
+  .btn:disabled{opacity:.45;cursor:not-allowed}
+  .vip-status{margin-top:8px;font-size:.94rem;color:var(--muted);min-height:24px}
+  .vip-status b{color:var(--ink)}
+  .rules{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:24px}
+  .rule{background:var(--green-soft);border:1px solid #BFE0C8;border-radius:13px;padding:16px 18px;font-size:.9rem;color:#2A5A38}
+  .rule b{color:var(--ink)}
+  .rule .ic{color:var(--green);margin-bottom:8px;display:block}
+
+  /* Ch16 — puzzle */
+  .puzzle{margin-top:46px;background:var(--ink);border-radius:24px;padding:34px;color:#fff;position:relative;overflow:hidden}
+  .puzzle::before{content:"";position:absolute;inset:0;background-image:radial-gradient(rgba(255,255,255,.05) 1px,transparent 1px);background-size:26px 26px;opacity:.5}
+  .puzzle>*{position:relative;z-index:2}
+  .puzzle-head{display:flex;flex-wrap:wrap;justify-content:space-between;gap:18px;align-items:center;margin-bottom:24px}
+  .puzzle-head h3{font-size:1.35rem;color:#fff}
+  .toggle{display:inline-flex;background:rgba(255,255,255,.08);border:1px solid var(--line-dark);border-radius:999px;padding:5px;gap:4px}
+  .toggle button{font-family:var(--font-mono);font-size:.74rem;letter-spacing:.02em;font-weight:600;padding:11px 16px;border:none;border-radius:999px;background:transparent;color:#9DB0A2;cursor:pointer;transition:.3s;display:flex;align-items:center;gap:7px}
+  .toggle button.active{color:#0E1A13;background:var(--green-bright)}
+  .puzzle .code{margin-top:0}
+  .pz-mode{display:none}
+  .puzzle[data-mode="top"] .pz-mode.top{display:block}
+  .puzzle[data-mode="io"] .pz-mode.io{display:block}
+  .pz-run{margin-top:20px;display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+  .pz-result{margin-top:18px;border-top:1px solid var(--line-dark);padding-top:18px;min-height:40px}
+  .ord{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+  .ord .step-tok{font-family:var(--font-mono);font-size:.78rem;font-weight:600;padding:8px 13px;border-radius:9px}
+  .ord .first{background:var(--green-bright);color:#0E1A13}
+  .ord .second{background:rgba(255,255,255,.1);color:#C6D4CB}
+  .pz-why{font-size:.92rem;color:#B9C9BE}
+  .pz-why b{color:#fff}
+  .verdict-pill{font-family:var(--font-mono);font-size:.7rem;letter-spacing:.06em;text-transform:uppercase;font-weight:700;padding:6px 13px;border-radius:999px}
+  .vp-coin{background:rgba(224,150,42,.16);color:var(--amber)}
+  .vp-sure{background:rgba(70,190,99,.18);color:var(--green-bright)}
+
+  /* Ch17 — starvation */
+  .starve{margin-top:46px;background:var(--paper-2);border:1px solid var(--line);border-radius:22px;padding:32px}
+  .starve-head{display:flex;flex-wrap:wrap;justify-content:space-between;gap:16px;align-items:center;margin-bottom:24px}
+  .starve-head h3{font-size:1.35rem;color:var(--ink)}
+  .toggle.light{background:#EDF2EC;border:1px solid var(--line)}
+  .toggle.light button{color:var(--muted)}
+  .toggle.light button[data-mode="healthy"].active{background:var(--green-bright);color:#0E1A13}
+  .toggle.light button[data-mode="blocked"].active{background:var(--red);color:#fff}
+  .starve-grid{display:grid;grid-template-columns:auto 1fr;gap:30px;align-items:center}
+  .spinner-box{display:flex;flex-direction:column;align-items:center;gap:12px}
+  .spinner{width:120px;height:120px;border-radius:50%;border:9px solid var(--green-soft);border-top-color:var(--green-bright);animation:spin 1.1s linear infinite;position:relative;display:flex;align-items:center;justify-content:center}
+  .spinner .hb{color:var(--green);font-family:var(--font-mono);font-size:.62rem;letter-spacing:.06em}
+  .starve[data-mode="blocked"] .spinner{animation-play-state:paused;border:9px solid #F6DADA;border-top-color:var(--red)}
+  .starve[data-mode="blocked"] .spinner .hb{color:var(--red)}
+  .spin-label{font-family:var(--font-mono);font-size:.72rem;color:var(--muted)}
+  .starve[data-mode="blocked"] .spin-label{color:var(--red);font-weight:600}
+  .stat-row{display:flex;gap:24px;flex-wrap:wrap;margin-bottom:16px}
+  .stat b{font-family:var(--font-display);font-weight:800;font-size:1.8rem;letter-spacing:-.02em;display:block}
+  .stat.served b{color:var(--green)}
+  .stat.waiting b{color:var(--red)}
+  .stat span{font-family:var(--font-mono);font-size:.68rem;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+  .feed{background:var(--paper);border:1px solid var(--line);border-radius:12px;padding:14px 16px;height:120px;overflow:hidden;font-family:var(--font-mono);font-size:.78rem}
+  .feed div{padding:2px 0;color:var(--muted);opacity:0;animation:fadein .3s forwards}
+  .feed div.ok{color:var(--green)}
+  .feed div.bad{color:var(--red)}
+  @keyframes fadein{to{opacity:1}}
+  .blocked-banner{display:none;margin-top:18px;background:rgba(217,75,75,.1);border:1px solid rgba(217,75,75,.35);border-radius:12px;padding:14px 18px;color:#9c2f2f;font-size:.92rem;align-items:center;gap:12px}
+  .starve[data-mode="blocked"] .blocked-banner{display:flex}
+  .cpu-chips{display:flex;gap:10px;margin-top:20px;flex-wrap:wrap}
+  .cpu-chip{font-family:var(--font-mono);font-size:.74rem;background:#FFF8EC;border:1px solid #F0DBB0;color:var(--amber);padding:8px 13px;border-radius:9px;display:flex;align-items:center;gap:8px}
+  .lesson{margin-top:24px;background:var(--green-soft);border:1px solid #BFE0C8;border-radius:14px;padding:18px 22px;font-size:.96rem;color:#2A5A38}
+  .lesson b{color:var(--ink)}
+
+  /* recap */
+  .recap{background:var(--green-soft)}
+  .recap-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:18px;margin-top:44px}
+  .rcard{background:var(--paper-2);border:1px solid var(--line);border-radius:16px;padding:26px;display:flex;gap:18px;align-items:flex-start}
+  .rcard .num{font-family:var(--font-display);font-weight:800;font-size:1.6rem;color:var(--green);flex-shrink:0;line-height:1}
+  .rcard h4{font-family:var(--font-display);font-size:1.1rem;color:var(--ink);margin-bottom:6px}
+  .rcard p{font-size:.92rem;color:var(--muted)}
+
+  footer{background:var(--ink);color:#9DB0A2;text-align:center;padding:60px 28px}
+  footer .glyph{width:54px;height:54px;margin:0 auto 18px}
+  footer h3{color:#fff;font-size:1.4rem;margin-bottom:12px}
+  footer p{font-size:.92rem;max-width:48ch;margin:0 auto}
+  footer .src{font-family:var(--font-mono);font-size:.68rem;letter-spacing:.06em;color:var(--muted);margin-top:20px}
+  footer .links{display:flex;gap:12px;justify-content:center;margin-top:22px;flex-wrap:wrap}
+  footer a.back{display:inline-block;font-family:var(--font-mono);font-size:.74rem;letter-spacing:.06em;color:var(--js);text-decoration:none;border:1px solid rgba(240,219,79,.4);padding:10px 18px;border-radius:999px}
+  footer a.back:hover{background:rgba(240,219,79,.1)}
+
+  @media(max-width:860px){
+    .hero .wrap{grid-template-columns:1fr;gap:36px}
+    .hero-illo{order:-1;max-width:280px}
+    .nightmare,.define-grid,.rules{grid-template-columns:1fr}
+    .loop-grid{grid-template-columns:1fr;gap:24px}
+    .wheel-wrap{width:260px}#loopWheel{width:260px;height:260px}
+    .cop{grid-template-columns:1fr;text-align:center}.cop .ic{margin:0 auto}
+    .starve-grid{grid-template-columns:1fr}.spinner-box{flex-direction:row;justify-content:center}
+    .chapter{padding:84px 0}
+    .loop-stage,.puzzle,.starve,.vip{padding:26px 22px}
+  }
+  @media(max-width:520px){
+    .recap-grid{grid-template-columns:1fr}
+    .nightmare{grid-template-columns:1fr}
+  }
+  @media(prefers-reduced-motion:reduce){
+    *{animation:none!important}
+    .reveal{transition:opacity .4s ease}
+    .loop-ring,.spinner{animation:none!important}
+    html{scroll-behavior:auto}
+  }
+</style>
+</head>
+<body>
+
+<div class="progress-wrap"><div class="progress-bar" id="pbar"></div></div>
+<div class="chapter-tag" id="chapTag"></div>
+
+<!-- ============ HERO ============ -->
+<header class="hero" data-tag="Intro · Part Three">
+  <div class="wrap">
+    <div>
+      <div class="breadcrumb">
+        <a href="learn-node.html">Part 1</a><span>→</span>
+        <a href="learn-node-part-2.html">Part 2</a><span>→</span>
+        <span class="cur">Part 3 · The Event Loop</span>
+      </div>
+      <span class="eyebrow on-dark">Deep Dive · Node.js</span>
+      <h1>The wheel that <span class="y">never</span><br>stops <span class="g">spinning</span>.</h1>
+      <p class="hero-sub">One waiter, a multi-threaded kitchen, the OS watching the network — something has to coordinate it all. That traffic cop is the event loop, the heartbeat of Node.</p>
+      <div class="hero-meta">
+        <div class="hmeta"><b><span class="accent">5</span></b>phases per spin</div>
+        <div class="hmeta"><b>2</b>task types: macro + micro</div>
+        <div class="hmeta"><b>1</b>rule: keep it moving</div>
+      </div>
+    </div>
+    <div>
+      <svg class="hero-illo" viewBox="0 0 320 320" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <circle cx="160" cy="160" r="120" fill="none" stroke="rgba(255,255,255,.12)" stroke-width="2" stroke-dasharray="3 9"/>
+        <g class="loop-ring">
+          <circle cx="160" cy="40" r="14" fill="#F0DB4F"/>
+          <circle cx="274" cy="123" r="14" fill="#9DB0A2"/>
+          <circle cx="230" cy="257" r="14" fill="#46BE63"/>
+          <circle cx="90" cy="257" r="14" fill="#E0962A"/>
+          <circle cx="46" cy="123" r="14" fill="#6E9E7A"/>
+        </g>
+        <circle cx="160" cy="160" r="52" fill="#13241B" stroke="#46BE63" stroke-width="2"/>
+        <text x="160" y="156" text-anchor="middle" fill="#fff" font-family="Bricolage Grotesque,sans-serif" font-weight="800" font-size="17">LOOP</text>
+        <text x="160" y="176" text-anchor="middle" fill="#9DB0A2" font-family="JetBrains Mono,monospace" font-size="8" letter-spacing="1.5">FOREVER</text>
+      </svg>
+    </div>
+  </div>
+  <div class="scroll-cue"><div class="dot"></div>Enter the loop</div>
+</header>
+
+<!-- ============ CH 12 — THE COORDINATOR ============ -->
+<section class="chapter" data-tag="12 · The Coordinator">
+  <div class="wrap">
+    <span class="chap-num reveal">Chapter 12</span>
+    <h2 class="reveal d1">Three things working at once need a traffic cop</h2>
+    <p class="lead reveal d2">The single thread is busy taking orders, background threads are cooking, and the OS is watching the network. So when a job finishes, how does the waiter know — and if two finish in the same millisecond, who goes first?</p>
+
+    <div class="nightmare">
+      <div class="nm-card reveal d1"><div class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg></div><h4>The waiter</h4><p>Constantly taking new requests, never standing still.</p></div>
+      <div class="nm-card reveal d2"><div class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 14h11v4.5a1.5 1.5 0 0 1-1.5 1.5H8a1.5 1.5 0 0 1-1.5-1.5z"/><path d="M6.5 14a3.8 3.8 0 0 1-1-7.4A3.8 3.8 0 0 1 12 5a3.8 3.8 0 0 1 6.5 1.6A3.8 3.8 0 0 1 17.5 14"/></svg></div><h4>The cooks</h4><p>Background threads finishing file reads and hashes.</p></div>
+      <div class="nm-card reveal d3"><div class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.4 2.5 15.6 0 18M12 3c-2.5 2.4-2.5 15.6 0 18"/></svg></div><h4>The OS</h4><p>Monitoring network sockets for incoming traffic.</p></div>
+    </div>
+    <div class="nm-q reveal"><span>A database query and a file read finish at the exact same moment — who gets handled first?</span></div>
+
+    <div class="cop reveal">
+      <div class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/><path d="M3 21v-5h5"/></svg></div>
+      <div>
+        <h3>The event loop</h3>
+        <p>It’s the <span class="em">heartbeat of Node</span> — the mechanism that ties V8 and libuv together and decides what runs, and when. Understanding it is what separates a junior Node developer from a senior architect.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ CH 13 — WHAT IT IS ============ -->
+<section class="chapter chapter--dark" data-tag="13 · A Loop, Literally">
+  <div class="wrap">
+    <span class="chap-num reveal">Chapter 13</span>
+    <h2 class="reveal d1">Not a metaphor — a literal infinite loop</h2>
+    <p class="lead reveal d2">The event loop isn’t a vague idea. It’s a continuously running C program inside libuv: essentially an infinite <span class="hl">while</span> loop that keeps spinning as long as there’s work — open connections, pending callbacks, ticking timers.</p>
+
+    <div class="define-grid">
+      <div class="qa">
+        <div class="qa-row yes reveal d1"><span class="badge">if yes</span><p><b>“Is there anything to do?”</b> → run the matching JavaScript callback.</p></div>
+        <div class="qa-row no reveal d2"><span class="badge">if no</span><p><b>“Nothing right now?”</b> → wait, and ask again on the next spin.</p></div>
+      </div>
+      <div class="code reveal d2">
+<span class="code-cap">the loop, in spirit</span>
+<span class="k">while</span> (<span class="f">thereIsStillWork</span>) {
+  <span class="c">// any callbacks ready in this phase?</span>
+  <span class="k">if</span> (<span class="f">ready</span>) <span class="f">runCallback</span>();
+  <span class="c">// otherwise, wait for the next event</span>
+}</div>
+    </div>
+    <p class="body-copy reveal" style="margin-top:30px">But here’s the crucial part: the loop doesn’t grab callbacks at random. It follows a <span class="hl">rigid, repeating schedule</span> of distinct phases — and knowing that order is how you debug the strangest race conditions in your code.</p>
+  </div>
+</section>
+
+<!-- ============ CH 14 — THE FIVE PHASES (SIGNATURE) ============ -->
+<section class="chapter" data-tag="14 · The Five Phases">
+  <div class="wrap">
+    <span class="chap-num reveal">Chapter 14</span>
+    <h2 class="reveal d1">Five phases, in the same order, every spin</h2>
+    <p class="lead reveal d2">Each turn of the wheel moves through five phases in a fixed sequence. Step through them, or click any phase to see what it handles.</p>
+
+    <div class="loop-stage reveal d2">
+      <div class="loop-head">
+        <h3>The event-loop wheel</h3>
+        <div class="loop-controls">
+          <button class="ctl" id="loopPlay"><svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" stroke="none"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg> Pause</button>
+          <button class="ctl primary" id="loopStep"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg> Next phase</button>
+        </div>
+      </div>
+      <div class="loop-grid">
+        <div class="wheel-wrap"><svg id="loopWheel" viewBox="0 0 300 300" xmlns="http://www.w3.org/2000/svg" aria-label="Event loop phases wheel"></svg></div>
+        <div>
+          <div class="legend" id="legend"></div>
+          <div class="detail" id="detail"></div>
+        </div>
+      </div>
+      <div class="order-note">cycle order: <b>Timers → Pending → Poll → Check → Close</b> → repeat</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ CH 15 — MACRO vs MICRO ============ -->
+<section class="chapter chapter--tint" data-tag="15 · The VIP Queue">
+  <div class="wrap">
+    <span class="chap-num reveal">Chapter 15</span>
+    <h2 class="reveal d1">Promises don’t wait in line — they cut it</h2>
+    <p class="lead reveal d2">Those five phases handle <span class="hl">macrotasks</span> (timers, I/O, setImmediate) — the libuv side. But promises and <code style="font-family:var(--font-mono);background:#fff;padding:1px 6px;border-radius:5px;color:var(--green)">process.nextTick</code> are <span class="hl">microtasks</span>, run by V8 itself, with VIP rules.</p>
+
+    <div class="vip reveal d2">
+      <div class="queues">
+        <div class="qbox">
+          <h4><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/><path d="M3 21v-5h5"/></svg> Macrotask queue (a phase)</h4>
+          <div class="qrow">
+            <div class="task macro" id="t-A"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg> Timer A</div>
+            <div class="task macro" id="t-B"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg> Timer B</div>
+          </div>
+        </div>
+        <div class="qbox vipq">
+          <h4><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7l4 4 5-7 5 7 4-4-1.6 12H4.6z"/><path d="M4.6 20h14.8"/></svg> Microtask VIP queue (drained first)</h4>
+          <div class="qrow">
+            <div class="task micro" id="t-nt"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5l8 7-8 7zM13 5l8 7-8 7z"/></svg> process.nextTick</div>
+            <div class="task micro" id="t-pr"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 15l6-6"/><path d="M11 6l1-1a4 4 0 0 1 6 6l-1 1"/><path d="M13 18l-1 1a4 4 0 0 1-6-6l1-1"/></svg> resolved Promise</div>
+          </div>
+        </div>
+      </div>
+      <div class="vip-controls">
+        <button class="btn btn-run" id="vipRun"><svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M7 5v14l12-7z"/></svg> Run the tick</button>
+        <span class="vip-status" id="vipStatus">Timer A will schedule a promise. Watch who actually runs next.</span>
+      </div>
+      <div class="rules">
+        <div class="rule"><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7l4 4 5-7 5 7 4-4-1.6 12H4.6z"/><path d="M4.6 20h14.8"/></svg></span><b>The VIP rule:</b> after every single operation, Node fully drains the microtask queue before the loop is allowed to move on.</div>
+        <div class="rule"><span class="ic"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5l8 7-8 7zM13 5l8 7-8 7z"/></svg></span><b>The hierarchy:</b> within the VIP section, <b>process.nextTick</b> always runs before a resolved promise.</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ CH 16 — THE PUZZLE ============ -->
+<section class="chapter" data-tag="16 · The Puzzle">
+  <div class="wrap">
+    <span class="chap-num reveal">Chapter 16</span>
+    <h2 class="reveal d1">setTimeout(0) vs setImmediate — which wins?</h2>
+    <p class="lead reveal d2">This one trips up almost everyone. The answer is: it depends entirely on <span class="hl">where you are on the wheel</span>. Pick a context and run it.</p>
+
+    <div class="puzzle reveal d2" id="puzzle" data-mode="top">
+      <div class="puzzle-head">
+        <h3>Run the race</h3>
+        <div class="toggle" role="tablist" aria-label="Choose context">
+          <button data-mode="top" class="active"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 0 1 4.2 1.2M14.5 14.5a2.5 2.5 0 0 1-4.2-1.2M12 7v1.5M12 15.5V17"/></svg> Top level</button>
+          <button data-mode="io"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg> Inside a file read</button>
+        </div>
+      </div>
+
+      <div class="pz-mode top">
+        <div class="code">
+<span class="code-cap">main module — top level</span>
+<span class="f">setTimeout</span>(() <span class="k">=></span> <span class="f">log</span>(<span class="s">'timeout'</span>), <span class="n">0</span>);
+<span class="f">setImmediate</span>(() <span class="k">=></span> <span class="f">log</span>(<span class="s">'immediate'</span>));</div>
+      </div>
+      <div class="pz-mode io">
+        <div class="code">
+<span class="code-cap">inside an I/O callback</span>
+<span class="f">fs</span>.<span class="f">readFile</span>(<span class="s">'file.txt'</span>, () <span class="k">=></span> {
+  <span class="f">setTimeout</span>(() <span class="k">=></span> <span class="f">log</span>(<span class="s">'timeout'</span>), <span class="n">0</span>);
+  <span class="f">setImmediate</span>(() <span class="k">=></span> <span class="f">log</span>(<span class="s">'immediate'</span>));
+});</div>
+      </div>
+
+      <div class="pz-run">
+        <button class="btn btn-run" id="pzRun"><svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M7 5v14l12-7z"/></svg> Run it</button>
+        <button class="ctl" id="pzAgain" style="display:none"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/><path d="M3 21v-5h5"/></svg> Run again</button>
+      </div>
+      <div class="pz-result" id="pzResult"><span class="pz-why">Press “Run it” to see the output order.</span></div>
+    </div>
+
+    <p class="body-copy reveal" style="margin-top:30px">At the top level it’s a <span class="hl-y">coin toss</span>: Node’s startup takes a sliver of a millisecond, so by the time the loop first spins, the clock may or may not have passed 1 ms. Inside an I/O callback you’re already in the <span class="hl">Poll</span> phase — and Poll is always followed by <span class="hl">Check</span>, so <b>setImmediate is guaranteed to win</b>. The timeout waits a full lap.</p>
+  </div>
+</section>
+
+<!-- ============ CH 17 — STARVATION ============ -->
+<section class="chapter chapter--tint" data-tag="17 · Loop Starvation">
+  <div class="wrap">
+    <span class="chap-num reveal">Chapter 17</span>
+    <h2 class="reveal d1">One slow calculation freezes the whole world</h2>
+    <p class="lead reveal d2">Node’s magic relies on every task being fast. Hand the single thread a heavy, synchronous job and the loop can’t spin — and the entire server goes dark for <span class="hl-r">every user at once</span>. Flip the switch and watch.</p>
+
+    <div class="starve reveal d2" id="starve" data-mode="healthy">
+      <div class="starve-head">
+        <h3>Is the loop still moving?</h3>
+        <div class="toggle light" role="tablist" aria-label="Choose workload">
+          <button data-mode="healthy" class="active"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20s-7-4.3-7-9.5A3.5 3.5 0 0 1 12 7a3.5 3.5 0 0 1 7 3.5C19 15.7 12 20 12 20z"/></svg> Fast & async</button>
+          <button data-mode="blocked"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20M4 6l16 12M20 6L4 18"/><path d="M9 4l3 2 3-2M15 20l-3-2-3 2M4.5 9l.5 3.4M19.5 9l-.5 3.4"/></svg> Block the thread</button>
+        </div>
+      </div>
+      <div class="starve-grid">
+        <div class="spinner-box">
+          <div class="spinner"><span class="hb" id="hb">spinning</span></div>
+          <span class="spin-label" id="spinLabel">loop is moving</span>
+        </div>
+        <div>
+          <div class="stat-row">
+            <div class="stat served"><b id="servedN">0</b><span>requests served</span></div>
+            <div class="stat waiting"><b id="waitN">0</b><span>users waiting</span></div>
+          </div>
+          <div class="feed" id="feed"></div>
+          <div class="blocked-banner"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 4.3 2.5 18a1.5 1.5 0 0 0 1.3 2.2h16.4a1.5 1.5 0 0 0 1.3-2.2L13.7 4.3a1.5 1.5 0 0 0-2.6 0z"/><path d="M12 9v4M12 17h.01"/></svg> <span><b>Event loop blocked.</b> Poll can’t accept new requests; timers blow past their deadlines. The server looks frozen to everyone, everywhere.</span></div>
+        </div>
+      </div>
+      <div class="cpu-chips">
+        <span class="cpu-chip"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M10 7V4M14 7V4M10 20v-3M14 20v-3M7 10H4M7 14H4M20 10h-3M20 14h-3"/></svg> JSON.parse() on a 500 MB payload</span>
+        <span class="cpu-chip"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M10 7V4M14 7V4M10 20v-3M14 20v-3M7 10H4M7 14H4M20 10h-3M20 14h-3"/></svg> a while-loop finding the millionth prime</span>
+      </div>
+    </div>
+
+    <div class="lesson reveal">
+      <b>This is why Node developers are obsessed with async.</b> Grab a request, hand a file path to libuv, resolve a promise — all fast. Anything heavy and CPU-bound must be broken up or moved off the main thread. The one job you can never skip: <span class="hl">keep the loop moving</span>.
+    </div>
+  </div>
+</section>
+
+<!-- ============ RECAP ============ -->
+<section class="chapter recap" data-tag="Recap">
+  <div class="wrap">
+    <span class="chap-num reveal">In one breath</span>
+    <h2 class="reveal d1">The heartbeat, mapped</h2>
+    <div class="recap-grid">
+      <div class="rcard reveal d1"><span class="num">12</span><div><h4>It needs a coordinator</h4><p>With the thread, the cooks, and the OS all working, the event loop is the traffic cop that decides what runs next.</p></div></div>
+      <div class="rcard reveal d1"><span class="num">13</span><div><h4>A real infinite loop</h4><p>A C while-loop in libuv: “anything to do? run it; nothing? wait” — on a strict, repeating schedule.</p></div></div>
+      <div class="rcard reveal d2"><span class="num">14</span><div><h4>Five fixed phases</h4><p>Timers → Pending → Poll → Check → Close, every spin. Poll does the heavy I/O and even parks to save CPU.</p></div></div>
+      <div class="rcard reveal d2"><span class="num">15</span><div><h4>Microtasks are VIPs</h4><p>Promises and process.nextTick fully drain before the loop moves on — and nextTick beats promises.</p></div></div>
+      <div class="rcard reveal d3"><span class="num">16</span><div><h4>Position decides the race</h4><p>Top-level setTimeout(0) vs setImmediate is a coin toss; inside I/O, setImmediate always wins.</p></div></div>
+      <div class="rcard reveal d3"><span class="num">17</span><div><h4>Never block the thread</h4><p>One heavy synchronous task starves the loop and freezes the server for everyone. Keep it moving.</p></div></div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="glyph"><svg viewBox="0 0 100 100" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg"><path d="M50 5 L89 27.5 L89 72.5 L50 95 L11 72.5 L11 27.5 Z" fill="#2C7A40"/><path d="M50 5 L89 27.5 L50 50 L11 27.5 Z" fill="#46BE63" opacity="0.55"/><path d="M50 27 L69 38.5 L69 61.5 L50 73 L31 61.5 L31 38.5 Z" fill="none" stroke="#ffffff" stroke-opacity="0.9" stroke-width="3" stroke-linejoin="round"/><path d="M50 27 L50 73" stroke="#ffffff" stroke-opacity="0.45" stroke-width="2.5"/></svg></div>
+  <h3>Keep the loop moving.</h3>
+  <p>The event loop is why one JavaScript thread can serve the world — as long as you never make it stand still.</p>
+  <p class="src">An interactive lesson · distilled from the Node.js Deep Dive · Part 3</p>
+  <div class="links">
+    <a class="back" href="learn-node.html">← Part 1</a>
+    <a class="back" href="learn-node-part-2.html">← Part 2</a>
+  </div>
+</footer>
+
+<script>
+/* progress + tag */
+const pbar=document.getElementById('pbar');
+const chapTag=document.getElementById('chapTag');
+function onScroll(){const h=document.documentElement;const s=h.scrollTop/(h.scrollHeight-h.clientHeight);pbar.style.width=(s*100).toFixed(2)+'%';}
+window.addEventListener('scroll',onScroll,{passive:true});onScroll();
+const tagObserver=new IntersectionObserver((es)=>{es.forEach(e=>{if(e.isIntersecting){const t=e.target.getAttribute('data-tag');if(t&&t.indexOf('Intro')===-1){chapTag.textContent=t;chapTag.classList.add('show');}else{chapTag.classList.remove('show');}}});},{rootMargin:'-45% 0px -45% 0px'});
+document.querySelectorAll('[data-tag]').forEach(s=>tagObserver.observe(s));
+const revealObserver=new IntersectionObserver((es)=>{es.forEach(e=>{if(e.isIntersecting){e.target.classList.add('in');revealObserver.unobserve(e.target);}});},{threshold:0.12,rootMargin:'0px 0px -8% 0px'});
+document.querySelectorAll('.reveal').forEach(el=>revealObserver.observe(el));
+
+/* ---------- event loop wheel ---------- */
+const phases=[
+  {n:1,key:'timers',name:'Timers',color:'#F0DB4F',handles:'setTimeout and setInterval callbacks whose timer has expired.',note:'libuv checks a min-heap: you asked for 100 ms but 101 ms has passed? It fires now.'},
+  {n:2,key:'pending',name:'Pending callbacks',color:'#9DB0A2',handles:'A few system-level callbacks — like a TCP socket error reported by the OS.',note:'Deep network plumbing. Most application code never touches this phase directly.'},
+  {n:3,key:'poll',name:'Poll',color:'#46BE63',handles:'The heavy lifter: new connections, data streams, and finished file reads.',note:'If nothing is waiting and no timer is due, the loop parks here, listening to the OS — saving CPU until traffic arrives.'},
+  {n:4,key:'check',name:'Check',color:'#E0962A',handles:'Exactly one thing: setImmediate callbacks.',note:'Always runs right after Poll. Remember that — it is the whole key to the puzzle below.'},
+  {n:5,key:'close',name:'Close',color:'#6E9E7A',handles:'Cleanup work: socket “close” events, freeing memory neatly.',note:'Then the wheel spins back to the top and checks Timers all over again.'}
+];
+const CX=150,CY=150,R=125,RIN=66;
+const wheel=document.getElementById('loopWheel');
+const legend=document.getElementById('legend');
+const detail=document.getElementById('detail');
+let active=0, playing=true, timer=null;
+
+function pol(a,rad){const r=(a-90)*Math.PI/180;return [CX+rad*Math.cos(r),CY+rad*Math.sin(r)];}
+function segPath(i){
+  const a0=i*72,a1=(i+1)*72;
+  const[ox0,oy0]=pol(a0,R),[ox1,oy1]=pol(a1,R),[ix1,iy1]=pol(a1,RIN),[ix0,iy0]=pol(a0,RIN);
+  return `M ${ox0} ${oy0} A ${R} ${R} 0 0 1 ${ox1} ${oy1} L ${ix1} ${iy1} A ${RIN} ${RIN} 0 0 0 ${ix0} ${iy0} Z`;
+}
+function buildWheel(){
+  let svg='';
+  phases.forEach((p,i)=>{
+    const[lx,ly]=pol(i*72+36,(R+RIN)/2);
+    svg+=`<g class="seg" data-i="${i}"><path d="${segPath(i)}" fill="${p.color}" stroke="#0E1A13" stroke-width="3"/><text class="seg-num" x="${lx}" y="${ly+7}" text-anchor="middle">${p.n}</text></g>`;
+  });
+  svg+=`<circle cx="${CX}" cy="${CY}" r="${RIN-6}" fill="#13241B" stroke="rgba(255,255,255,.16)" stroke-width="2"/>`;
+  svg+=`<text class="hub-name" id="hubName" x="${CX}" y="${CY-2}" text-anchor="middle">Timers</text>`;
+  svg+=`<text class="hub-sub" x="${CX}" y="${CY+15}" text-anchor="middle">PHASE 1 / 5</text>`;
+  wheel.innerHTML=svg;
+  phases.forEach((p,i)=>{
+    const li=document.createElement('div');li.className='leg-item';li.dataset.i=i;
+    li.innerHTML=`<span class="ld" style="background:${p.color}"></span><span class="ln">${p.n}</span><span class="lt">${p.name}</span>`;
+    li.addEventListener('click',()=>{select(i);pause();});
+    legend.appendChild(li);
+  });
+  wheel.querySelectorAll('.seg').forEach(s=>s.addEventListener('click',()=>{select(parseInt(s.dataset.i,10));pause();}));
+}
+function select(i){
+  active=i;const p=phases[i];
+  wheel.querySelectorAll('.seg').forEach((s,idx)=>{s.classList.toggle('activeSeg',idx===i);s.classList.toggle('dim',idx!==i);});
+  legend.querySelectorAll('.leg-item').forEach((l,idx)=>l.classList.toggle('on',idx===i));
+  const hub=document.getElementById('hubName');if(hub)hub.textContent=p.name.split(' ')[0];
+  const sub=wheel.querySelector('.hub-sub');if(sub)sub.textContent='PHASE '+p.n+' / 5';
+  detail.innerHTML=`<div class="dh"><span class="dd" style="background:${p.color}"></span><span class="dn">${p.name}</span></div><div class="handles">${p.handles}</div><div class="note">${p.note}</div>`;
+}
+function step(){select((active+1)%5);}
+function play(){playing=true;document.getElementById('loopPlay').innerHTML='<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" stroke="none"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg> Pause';clearInterval(timer);timer=setInterval(step,1900);}
+function pause(){playing=false;document.getElementById('loopPlay').innerHTML='<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M7 5v14l12-7z"/></svg> Play';clearInterval(timer);}
+document.getElementById('loopStep').addEventListener('click',()=>{step();pause();});
+document.getElementById('loopPlay').addEventListener('click',()=>{playing?pause():play();});
+buildWheel();select(0);
+const wheelObserver=new IntersectionObserver((es)=>{es.forEach(e=>{if(e.isIntersecting&&playing){play();}else{clearInterval(timer);}});},{threshold:0.3});
+wheelObserver.observe(document.querySelector('.loop-stage'));
+
+/* ---------- microtask VIP ---------- */
+const vipRun=document.getElementById('vipRun');
+const vipStatus=document.getElementById('vipStatus');
+const tA=document.getElementById('t-A'),tB=document.getElementById('t-B'),tNt=document.getElementById('t-nt'),tPr=document.getElementById('t-pr');
+const wait=(ms)=>new Promise(r=>setTimeout(r,ms));
+let vipBusy=false;
+async function runVip(){
+  if(vipBusy)return;vipBusy=true;vipRun.disabled=true;
+  [tA,tB,tNt,tPr].forEach(t=>t.classList.remove('active','done'));
+  tA.classList.add('active');vipStatus.innerHTML='Running <b>Timer A</b> (a macrotask)…';await wait(1100);
+  tA.classList.remove('active');tA.classList.add('done');
+  vipStatus.innerHTML='Timer A scheduled a <b>nextTick</b> and a <b>Promise</b>. Before Timer B, Node drains the VIP queue.';await wait(1200);
+  tNt.classList.add('active');vipStatus.innerHTML='<b>process.nextTick</b> jumps the line first (top VIP).';await wait(1100);
+  tNt.classList.remove('active');tNt.classList.add('done');
+  tPr.classList.add('active');vipStatus.innerHTML='Then the resolved <b>Promise</b> runs — VIP queue now empties.';await wait(1100);
+  tPr.classList.remove('active');tPr.classList.add('done');
+  tB.classList.add('active');vipStatus.innerHTML='VIP queue empty at last — only now does <b>Timer B</b> get to run.';await wait(1100);
+  tB.classList.remove('active');tB.classList.add('done');
+  vipStatus.innerHTML='Order: <b>Timer A → nextTick → Promise → Timer B</b>. The VIPs always cut in.';
+  vipBusy=false;vipRun.disabled=false;
+}
+vipRun.addEventListener('click',runVip);
+
+/* ---------- the puzzle ---------- */
+const puzzle=document.getElementById('puzzle');
+const pzRun=document.getElementById('pzRun');
+const pzAgain=document.getElementById('pzAgain');
+const pzResult=document.getElementById('pzResult');
+puzzle.querySelectorAll('.toggle button').forEach(btn=>{
+  btn.addEventListener('click',()=>{
+    const m=btn.getAttribute('data-mode');puzzle.setAttribute('data-mode',m);
+    puzzle.querySelectorAll('.toggle button').forEach(b=>b.classList.toggle('active',b===btn));
+    pzResult.innerHTML='<span class="pz-why">Press “Run it” to see the output order.</span>';
+    pzAgain.style.display='none';
+  });
+});
+function renderOrder(first,second){return `<div class="ord"><span class="step-tok first">1 · ${first}</span><span class="step-tok second">2 · ${second}</span></div>`;}
+function runPuzzle(){
+  const mode=puzzle.getAttribute('data-mode');
+  if(mode==='io'){
+    pzResult.innerHTML=renderOrder('immediate','timeout')+'<span class="verdict-pill vp-sure">guaranteed, every run</span><p class="pz-why" style="margin-top:10px">You’re inside an I/O callback, so the loop is in the <b>Poll</b> phase. Poll always hands off to <b>Check</b> next, where setImmediate lives — so it wins. The timeout waits a full lap.</p>';
+  }else{
+    const timeoutFirst=Math.random()<0.5;
+    const first=timeoutFirst?'timeout':'immediate',second=timeoutFirst?'immediate':'timeout';
+    pzResult.innerHTML=renderOrder(first,second)+'<span class="verdict-pill vp-coin">coin toss · run again</span><p class="pz-why" style="margin-top:10px">At the top level it depends on whether the clock ticked past 1 ms during Node’s startup — which depends on your CPU. Run it a few times and the order will flip.</p>';
+  }
+  pzAgain.style.display='inline-flex';
+}
+pzRun.addEventListener('click',runPuzzle);
+pzAgain.addEventListener('click',runPuzzle);
+
+/* ---------- starvation demo ---------- */
+const starve=document.getElementById('starve');
+const servedN=document.getElementById('servedN');
+const waitN=document.getElementById('waitN');
+const feed=document.getElementById('feed');
+const spinLabel=document.getElementById('spinLabel');
+const hb=document.getElementById('hb');
+const names=['Mia','Tom','Ravi','Ana','Leo','Sara','Kai','Noor','Jo','Ben','Ivy','Omar'];
+let served=0,waiting=0,starveOn=false;
+function feedLine(txt,cls){const d=document.createElement('div');d.className=cls||'';d.textContent=txt;feed.prepend(d);while(feed.children.length>5)feed.removeChild(feed.lastChild);}
+starve.querySelectorAll('.toggle button').forEach(btn=>{
+  btn.addEventListener('click',()=>{
+    const m=btn.getAttribute('data-mode');starve.setAttribute('data-mode',m);
+    starve.querySelectorAll('.toggle button').forEach(b=>b.classList.toggle('active',b===btn));
+    if(m==='blocked'){spinLabel.textContent='loop is FROZEN';hb.textContent='blocked';}
+    else{spinLabel.textContent='loop is moving';hb.textContent='spinning';waiting=0;waitN.textContent='0';}
+  });
+});
+function tick(){
+  const r=document.querySelector('.starve');if(!r)return;
+  const who=names[Math.floor(Math.random()*names.length)];
+  if(starve.getAttribute('data-mode')==='blocked'){
+    waiting++;waitN.textContent=waiting;feedLine('✕ '+who+' — no response','bad');
+  }else{
+    served++;servedN.textContent=served;
+    if(waiting>0){waiting=0;waitN.textContent='0';}
+    feedLine('✓ served '+who+' in 2 ms','ok');
+  }
+}
+let starveTimer=null;
+const starveObserver=new IntersectionObserver((es)=>{es.forEach(e=>{
+  if(e.isIntersecting){if(!starveTimer)starveTimer=setInterval(tick,1100);}
+  else{clearInterval(starveTimer);starveTimer=null;}
+});},{threshold:0.25});
+starveObserver.observe(starve);
+</script>
+</body>
+</html>
